@@ -3,24 +3,93 @@ import {
   ChatInputCommandInteraction,
   EmbedBuilder,
   AttachmentBuilder,
+  MessageFlags,
+  PermissionFlagsBits,
 } from 'discord.js';
 import { sessionStore } from '../services/sessionStore.js';
 import { generateQrCodeBuffer } from '../services/qrCodeService.js';
 import { waitForPublicUrl } from '../services/tunnel.js';
+import { channelStore } from '../services/channelStore.js';
+import { config } from '../config.js';
+
+export interface FotoPermissionInput {
+  guildId: string | null;
+  channelId: string;
+  userId: string;
+  /** IDs dos cargos de quem executou o comando. */
+  roleIds: string[];
+  isAdministrator: boolean;
+}
+
+export type FotoPermissionResult = { allowed: true } | { allowed: false; message: string };
+
+/**
+ * Regra de negócio: o /foto só gera links dentro de um canal particular
+ * registrado pelo botão do painel, e apenas para o dono do canal. O cargo
+ * ADMIN_ROLE_ID e administradores do servidor também podem usar, para
+ * atender no canal de um colaborador. Assim as fotos de clientes nunca são
+ * entregues em canais públicos.
+ */
+export function checkFotoPermission(input: FotoPermissionInput): FotoPermissionResult {
+  if (!input.guildId) {
+    return { allowed: false, message: 'Este comando só pode ser executado dentro de um servidor.' };
+  }
+
+  if (config.guildId && input.guildId !== config.guildId) {
+    return { allowed: false, message: 'Este bot não está configurado para este servidor.' };
+  }
+
+  const ownerId = channelStore.getOwnerOfChannel(input.channelId);
+  if (!ownerId) {
+    return {
+      allowed: false,
+      message:
+        '🔒 O `/foto` só funciona dentro do seu canal particular, para proteger as fotos dos clientes.\n' +
+        'Use o botão **Criar / Acessar meu Canal Particular** no painel de atendimento.',
+    };
+  }
+
+  const isOwner = ownerId === input.userId;
+  const isAdmin =
+    input.isAdministrator || (Boolean(config.adminRoleId) && input.roleIds.includes(config.adminRoleId as string));
+
+  if (!isOwner && !isAdmin) {
+    return {
+      allowed: false,
+      message: '🔒 Este canal particular pertence a outro colaborador. Use o `/foto` no seu próprio canal.',
+    };
+  }
+
+  return { allowed: true };
+}
+
+function memberRoleIds(interaction: ChatInputCommandInteraction): string[] {
+  const roles = interaction.member?.roles;
+  if (!roles) return [];
+  if (Array.isArray(roles)) return roles;
+  return Array.from(roles.cache.keys());
+}
 
 export const data = new SlashCommandBuilder()
   .setName('foto')
-  .setDescription('Gera um QR Code de 24 horas para recebimento de fotos pelo celular');
+  .setDescription('Gera um QR Code de 24 horas para receber fotos pelo celular (use no seu canal particular)');
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const channel = interaction.channel;
   const user = interaction.user;
-  const guild = interaction.guild;
+  const channelId = interaction.channelId;
 
-  if (!channel || !guild) {
+  const permission = checkFotoPermission({
+    guildId: interaction.guildId,
+    channelId,
+    userId: user.id,
+    roleIds: memberRoleIds(interaction),
+    isAdministrator: interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false,
+  });
+
+  if (!permission.allowed || !interaction.guildId) {
     await interaction.reply({
-      content: 'Este comando só pode ser executado dentro de um servidor.',
-      ephemeral: true,
+      content: permission.allowed ? 'Este comando só pode ser executado dentro de um servidor.' : permission.message,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -32,7 +101,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const baseUrl = await waitForPublicUrl();
 
     // 2. Cria a sessão somente depois que o link público estiver disponível.
-    const session = sessionStore.createSession(channel.id, user.id, guild.id);
+    const session = sessionStore.createSession(channelId, user.id, interaction.guildId);
     const uploadUrl = `${baseUrl}/upload/${session.token}`;
     const qrUploadUrl = `${uploadUrl}?source=qr`;
 

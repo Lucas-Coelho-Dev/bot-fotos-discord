@@ -3,10 +3,15 @@ import {
   ChannelType,
   PermissionsBitField,
   EmbedBuilder,
-  TextChannel
+  TextChannel,
+  Guild,
+  MessageFlags,
 } from 'discord.js';
 import { channelStore } from '../services/channelStore.js';
 import { config } from '../config.js';
+
+const DISCORD_UNKNOWN_CHANNEL = 10003;
+const pendingUsers = new Set<string>();
 
 export async function handleChannelButton(interaction: ButtonInteraction): Promise<void> {
   if (interaction.customId !== 'btn_create_private_channel') return;
@@ -17,30 +22,58 @@ export async function handleChannelButton(interaction: ButtonInteraction): Promi
   if (!guild) {
     await interaction.reply({
       content: 'Este botão só pode ser utilizado dentro de um servidor.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
 
+  // Evita que cliques repetidos criem dois canais para a mesma pessoa.
+  if (pendingUsers.has(user.id)) {
+    await interaction.reply({
+      content: '⏳ Seu canal já está sendo preparado. Aguarde alguns segundos.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  pendingUsers.add(user.id);
+  try {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    await openOrCreateChannel(interaction, guild);
+  } finally {
+    pendingUsers.delete(user.id);
+  }
+}
+
+async function openOrCreateChannel(interaction: ButtonInteraction, guild: Guild): Promise<void> {
+  const user = interaction.user;
+
   // 1. Verifica se já existe registro de canal para este colaborador
   const existingChannelId = channelStore.getChannelForUser(user.id);
   if (existingChannelId) {
-    const channel = await guild.channels.fetch(existingChannelId).catch(() => null);
-    if (channel) {
-      await interaction.reply({
-        content: `👋 Você já possui um canal exclusivo de atendimento: <#${channel.id}>`,
-        ephemeral: true,
-      });
-      return;
-    } else {
-      // Canal foi deletado manualmente no servidor; removemos o registro para recriar
-      channelStore.removeChannelForUser(user.id);
+    try {
+      const channel = await guild.channels.fetch(existingChannelId);
+      if (channel) {
+        await interaction.editReply({
+          content: `👋 Você já possui um canal exclusivo de atendimento: <#${channel.id}>`,
+        });
+        return;
+      }
+    } catch (err: any) {
+      if (err?.code !== DISCORD_UNKNOWN_CHANNEL) {
+        // Falha temporária (rede, API): não recria o canal por engano.
+        console.error('Erro ao verificar canal existente:', err);
+        await interaction.editReply({
+          content: '⚠️ Não foi possível verificar seu canal agora. Tente novamente em instantes.',
+        });
+        return;
+      }
     }
+    // O Discord confirmou que o canal foi apagado; removemos o registro para recriar.
+    channelStore.removeChannelForUser(user.id);
   }
 
   // 2. Cria o novo canal privado fixo
-  await interaction.deferReply({ ephemeral: true });
-
   try {
     const cleanUsername = user.username.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
     const channelName = `privado-${cleanUsername || user.id.slice(-4)}`;

@@ -6,6 +6,7 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  MessageFlags,
 } from 'discord.js';
 
 export const data = new SlashCommandBuilder()
@@ -36,7 +37,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!channel || !('send' in channel)) {
     await interaction.reply({
       content: 'Não foi possível enviar a mensagem neste canal.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -45,6 +46,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
   await interaction.reply({
     content: '✅ Painel publicado com sucesso neste canal!',
-    ephemeral: true,
+    flags: MessageFlags.Ephemeral,
   });
 }

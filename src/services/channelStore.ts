@@ -1,47 +1,67 @@
-import fs from 'fs';
 import path from 'path';
+import { config } from '../config.js';
+import { ensureDir, readJsonFile, writeJsonFileAtomic } from './jsonFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const CHANNELS_FILE = path.join(DATA_DIR, 'channels.json');
+/** Associação persistente colaborador (userId) → canal particular (channelId). */
+export class ChannelStore {
+  private userChannels: Map<string, string> = new Map();
+  private readonly file: string;
+  /** Falso quando a última leitura/gravação de channels.json falhou. */
+  public healthy = true;
 
-class ChannelStore {
-  private userChannels: Map<string, string> = new Map(); // userId -> channelId
-
-  constructor() {
-    this.ensureDataDir();
+  constructor(dataDir: string = config.dataDir) {
+    ensureDir(dataDir);
+    this.file = path.join(dataDir, 'channels.json');
     this.load();
   }
 
-  private ensureDataDir(): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-  }
-
   private load(): void {
-    if (!fs.existsSync(CHANNELS_FILE)) return;
-    try {
-      const content = fs.readFileSync(CHANNELS_FILE, 'utf-8');
-      const obj = JSON.parse(content);
-      for (const [userId, channelId] of Object.entries(obj)) {
-        this.userChannels.set(userId, channelId as string);
-      }
-    } catch (err) {
-      console.error('Erro ao carregar channels.json:', err);
+    const result = readJsonFile<Record<string, string>>(this.file);
+
+    if (result.status === 'missing') return;
+
+    if (result.status === 'failed') {
+      this.healthy = false;
+      console.error(
+        `❌ channels.json está corrompido e não há backup válido. ` +
+        `O arquivo original foi preservado em ${result.corruptCopy ?? '(não foi possível renomear)'}.`,
+        result.error
+      );
+      return;
+    }
+
+    if (result.status === 'recovered') {
+      console.warn(
+        `⚠️ channels.json estava corrompido; dados restaurados do backup. ` +
+        `Cópia do arquivo danificado: ${result.corruptCopy || '(arquivo ausente)'}.`
+      );
+    }
+
+    for (const [userId, channelId] of Object.entries(result.data ?? {})) {
+      if (typeof channelId === 'string') this.userChannels.set(userId, channelId);
     }
   }
 
   private save(): void {
     try {
-      const obj = Object.fromEntries(this.userChannels.entries());
-      fs.writeFileSync(CHANNELS_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+      writeJsonFileAtomic(this.file, Object.fromEntries(this.userChannels.entries()));
+      this.healthy = true;
     } catch (err) {
-      console.error('Erro ao salvar channels.json:', err);
+      this.healthy = false;
+      console.error('❌ Erro ao salvar channels.json:', err);
     }
   }
 
   public getChannelForUser(userId: string): string | undefined {
     return this.userChannels.get(userId);
+  }
+
+  /** Retorna o colaborador dono de um canal particular, se o canal estiver registrado. */
+  public getOwnerOfChannel(channelId: string): string | undefined {
+    for (const [userId, registeredChannelId] of this.userChannels.entries()) {
+      if (registeredChannelId === channelId) return userId;
+    }
+    return undefined;
   }
 
   public setChannelForUser(userId: string, channelId: string): void {
