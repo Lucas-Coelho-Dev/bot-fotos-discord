@@ -2,13 +2,16 @@
 
 Itens avaliados na auditoria de 09/12/2026. Nada aqui é obrigatório sem aprovação.
 
+## Feito
+
+- `/foto` restrito ao canal particular do dono (+ cargo admin) e ao servidor configurado.
+- Fotos reduzidas no celular antes do envio (2560 px, JPEG 85%, sem EXIF).
+
 ## Aguardando decisão
 
 | Item | Benefício | Complexidade | Prioridade |
 |---|---|---|---|
-| Restringir `/foto` ao canal particular do dono (+ cargo admin) e ao servidor configurado | Fotos de clientes nunca caem em canal público | Baixa | Alta |
 | Revogar link antes de 24 h (`/foto-encerrar` ou botão) | Encerrar atendimento; conter link vazado | Baixa | Alta |
-| Reduzir fotos no celular antes do envio (ex.: 2560 px, JPEG 85%) | Envio mais rápido, nunca passa do limite, corrige orientação e HEIC | Média | Média |
 | Restringir criação de canal a um cargo de colaboradores | Evita canais para qualquer membro | Baixa | Média |
 | Migrar para Fastify 5 | Fecha os avisos de segurança restantes | Média | Média |
 

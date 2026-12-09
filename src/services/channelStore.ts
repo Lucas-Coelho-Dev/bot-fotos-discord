@@ -56,6 +56,14 @@ export class ChannelStore {
     return this.userChannels.get(userId);
   }
 
+  /** Retorna o colaborador dono de um canal particular, se o canal estiver registrado. */
+  public getOwnerOfChannel(channelId: string): string | undefined {
+    for (const [userId, registeredChannelId] of this.userChannels.entries()) {
+      if (registeredChannelId === channelId) return userId;
+    }
+    return undefined;
+  }
+
   public setChannelForUser(userId: string, channelId: string): void {
     this.userChannels.set(userId, channelId);
     this.save();

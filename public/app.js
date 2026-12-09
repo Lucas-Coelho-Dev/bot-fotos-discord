@@ -133,36 +133,142 @@ function isAcceptedImage(file) {
   return !file.type && /\.(heic|heif)$/i.test(file.name || '');
 }
 
-function handleIncomingFiles(fileList, inputElement) {
+// 3.1 Redução das fotos no próprio celular antes do envio.
+// Fotos de câmeras modernas (12–50 MP) são reduzidas para no máximo 2560 px
+// no lado maior, em JPEG 85%. O envio fica muito mais rápido, sempre cabe no
+// limite do Discord, a orientação da câmera é aplicada e os metadados da foto
+// (incluindo localização GPS) são descartados.
+const RESIZE_MAX_SIDE = 2560;
+const JPEG_QUALITY = 0.85;
+const MAX_ORIGINAL_BYTES = 60 * 1024 * 1024; // acima disso nem tenta processar
+let preparingCount = 0;
+
+async function decodeImage(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      // cai para o <img> abaixo (ex.: Safari antigo)
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function canvasToJpeg(canvas, quality) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+}
+
+async function shrinkImage(file) {
+  const image = await decodeImage(file);
+  const width = image.width || image.naturalWidth;
+  const height = image.height || image.naturalHeight;
+  if (!width || !height) throw new Error('decode');
+
+  let scale = Math.min(1, RESIZE_MAX_SIDE / Math.max(width, height));
+  let quality = JPEG_QUALITY;
+
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; // fundo branco para PNG com transparência
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const blob = await canvasToJpeg(canvas, quality);
+      canvas.width = 0; // libera a memória do canvas (importante no iPhone)
+      canvas.height = 0;
+      if (!blob) throw new Error('encode');
+
+      if (blob.size <= MAX_FILE_SIZE_BYTES) {
+        const baseName = (file.name || 'foto').replace(/\.[^.]+$/, '') || 'foto';
+        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+      }
+      // Ainda grande demais (muito raro): reduz qualidade e tamanho.
+      quality = Math.max(0.6, quality - 0.1);
+      scale *= 0.8;
+    }
+    throw new Error('too-large');
+  } finally {
+    if (typeof image.close === 'function') image.close();
+  }
+}
+
+async function prepareFile(file) {
+  if (!isAcceptedImage(file)) {
+    return { error: `"${file.name || 'arquivo'}" não é uma foto aceita (use JPEG, PNG, WebP ou HEIC).` };
+  }
+  if (file.size > MAX_ORIGINAL_BYTES) {
+    return { error: `"${file.name || 'foto'}" é grande demais (${formatMb(file.size)} MB).` };
+  }
+  try {
+    return { file: await shrinkImage(file) };
+  } catch (err) {
+    console.warn('Não foi possível reduzir a foto; usando o arquivo original.', err);
+    // Navegadores que não abrem HEIC (ex.: Chrome no Android) enviam o original.
+    if (file.size <= MAX_FILE_SIZE_BYTES) return { file };
+    return {
+      error: `"${file.name || 'foto'}" tem ${formatMb(file.size)} MB e não pôde ser reduzida neste aparelho; o limite é ${formatMb(MAX_FILE_SIZE_BYTES)} MB por foto.`,
+    };
+  }
+}
+
+function setPreparing(delta) {
+  preparingCount = Math.max(0, preparingCount + delta);
+  if (preparingCount > 0) {
+    btnText.textContent = 'Preparando fotos...';
+    loadingSpinner.classList.remove('hidden');
+  } else if (!isSubmitting) {
+    btnText.textContent = 'Confirmar e Enviar Fotos';
+    loadingSpinner.classList.add('hidden');
+  }
+  validateForm();
+}
+
+async function handleIncomingFiles(fileList, inputElement) {
   const files = Array.from(fileList);
   inputElement.value = '';
   if (!files.length) return;
 
   const problems = [];
-  const valid = [];
-  files.forEach((file) => {
-    if (!isAcceptedImage(file)) {
-      problems.push(`"${file.name || 'arquivo'}" não é uma foto aceita (use JPEG, PNG, WebP ou HEIC).`);
-    } else if (file.size > MAX_FILE_SIZE_BYTES) {
-      problems.push(`"${file.name || 'foto'}" tem ${formatMb(file.size)} MB; o limite é ${formatMb(MAX_FILE_SIZE_BYTES)} MB por foto.`);
-    } else {
-      valid.push(file);
-    }
-  });
-
-  const remainingSlots = MAX_PHOTOS - selectedFiles.length;
-  if (valid.length > remainingSlots) {
+  const remainingSlots = MAX_PHOTOS - selectedFiles.length - preparingCount;
+  if (files.length > remainingSlots) {
     problems.push(`Foram adicionadas apenas ${Math.max(remainingSlots, 0)} foto(s) para respeitar o limite de ${MAX_PHOTOS}.`);
   }
+  const toProcess = files.slice(0, Math.max(remainingSlots, 0));
 
-  valid.slice(0, Math.max(remainingSlots, 0)).forEach((file) => {
-    selectedFiles.push(file);
-    previewUrls.set(file, URL.createObjectURL(file));
-  });
+  clearError();
+  setPreparing(toProcess.length);
+  try {
+    // Uma por vez para não estourar a memória do celular.
+    for (const original of toProcess) {
+      const result = await prepareFile(original);
+      setPreparing(-1);
+      if (result.error) {
+        problems.push(result.error);
+        continue;
+      }
+      selectedFiles.push(result.file);
+      previewUrls.set(result.file, URL.createObjectURL(result.file));
+      updatePreview();
+    }
+  } finally {
+    if (preparingCount > 0) setPreparing(-preparingCount);
+  }
 
   if (problems.length) showError(problems.join(' '));
-  else clearError();
-
   updatePreview();
   validateForm();
 }
@@ -220,7 +326,7 @@ function updatePreview() {
   });
 
   // Desabilita os botões de seleção se já atingiu o limite
-  const atLimit = selectedFiles.length >= MAX_PHOTOS;
+  const atLimit = selectedFiles.length + preparingCount >= MAX_PHOTOS;
   cameraBtn.style.opacity = atLimit ? '0.4' : '1';
   galleryBtn.style.opacity = atLimit ? '0.4' : '1';
   cameraBtn.style.pointerEvents = atLimit ? 'none' : 'auto';
@@ -235,7 +341,7 @@ function validateForm() {
   const hasWorkplace = workplaceInput.value.trim().length > 0;
   const hasPhotos = selectedFiles.length > 0 && selectedFiles.length <= MAX_PHOTOS;
 
-  submitBtn.disabled = isSubmitting || !(hasName && hasWorkplace && hasPhotos);
+  submitBtn.disabled = isSubmitting || preparingCount > 0 || !(hasName && hasWorkplace && hasPhotos);
 }
 
 clientNameInput.addEventListener('input', validateForm);

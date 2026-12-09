@@ -11,6 +11,8 @@
 | Abuso de um link | 10 envios por link a cada 10 minutos. | `rateLimiter.ts` |
 | Adivinhar links | Token aleatório de 128 bits; formato validado antes de consultar. | `sessionStore.ts` |
 | Sessão acessar outro canal | O canal de destino vem da sessão gravada no servidor; o navegador não escolhe. | `server.ts` |
+| Fotos caindo em canal público | `/foto` só gera link dentro de um canal particular registrado, pelo dono do canal (ou cargo `ADMIN_ROLE_ID`/administrador), e só no servidor `DISCORD_GUILD_ID`. | `commands/foto.ts` |
+| Localização e metadados das fotos | A página reduz e recodifica as fotos no celular; o JPEG enviado não leva EXIF (GPS, modelo do aparelho). Exceção: HEIC que o navegador não consegue abrir vai como original. | `public/app.js` |
 | Reuso de link vencido | Sessão expirada é recusada e apagada no acesso, na carga do arquivo e na limpeza horária. | `sessionStore.ts` |
 | Dados pessoais nos logs | Logs registram só quantidade de fotos e ID do canal; nome e unidade do cliente não são logados; tokens não são logados. | `server.ts` |
 | Corrupção dos arquivos de dados | Gravação atômica, `.bak`, arquivo danificado preservado como `.corrupt-<data>`; `/health` mostra `persistenceOk`. | `jsonFile.ts` |
@@ -20,7 +22,6 @@
 
 ## Pendências conhecidas (aguardando decisão)
 
-- `/foto` ainda funciona em qualquer canal, inclusive públicos, e o bot não restringe interações ao `DISCORD_GUILD_ID` (decisão D3 do relatório de auditoria).
 - Não há comando para revogar um link antes de 24 h.
 - Fastify 4 e `@fastify/static` 7 têm avisos de segurança cuja correção exige migração de versão maior (Fastify 5). Os avisos restantes não se aplicam diretamente a este uso (não há `trustProxy` nem rotas protegidas por caminho), mas a migração está no roadmap.
 - `cloudflared` 2023.10.0 embutido está fora da janela de suporte da Cloudflare (relevante só no modo Quick Tunnel).

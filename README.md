@@ -10,8 +10,8 @@ O colaborador gera um QR Code no seu canal particular; quem recebe o QR abre uma
 
 1. **Painel** — um administrador roda `/setup-painel`; o bot publica uma mensagem com o botão **Criar / Acessar meu Canal Particular**.
 2. **Canal particular** — cada colaborador clica e recebe `#privado-<nome>`, visível só para ele, o bot e o cargo admin opcional. Clicar de novo apenas mostra o canal existente.
-3. **QR Code** — no canal, o colaborador roda `/foto`. O bot cria um link válido por **24 horas** e mostra o QR Code e o link direto. O mesmo link aceita vários envios nesse período.
-4. **Página de envio** — tema escuro inspirado no Discord; câmera ou galeria; prévia e remoção; até 3 fotos por envio, até 10 MB cada; barra de progresso; mensagens de erro claras.
+3. **QR Code** — no seu canal particular, o colaborador roda `/foto` (em outros canais o bot recusa, para proteger as fotos dos clientes; o cargo admin também pode usar nos canais particulares). O bot cria um link válido por **24 horas** e mostra o QR Code e o link direto. O mesmo link aceita vários envios nesse período.
+4. **Página de envio** — tema escuro inspirado no Discord; câmera ou galeria; prévia e remoção; até 3 fotos por envio, reduzidas automaticamente no celular (2560 px, sem metadados de localização); barra de progresso; mensagens de erro claras.
 5. **Entrega** — o servidor confere a sessão, os campos e o **tipo real** de cada imagem, e publica no canal um embed com nome, unidade, data/hora e quantidade, mencionando só o colaborador.
 
 ## Início rápido (Docker)

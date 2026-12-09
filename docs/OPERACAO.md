@@ -56,5 +56,6 @@ docker compose start bot-fotos
 | Cliente vê erro da Cloudflare/Tailscale | URL pública fora | `/health`, logs do `tailscale`, internet do servidor. |
 | "Cada foto pode ter no máximo 10 MB" | Foto grande | Enviar outra foto ou tirar com resolução menor. |
 | Colaborador ganhou canal duplicado | `channels.json` perdido | Veja se há `channels.json.corrupt-*` ou `.bak` no volume e o log de inicialização. |
+| `/foto` responde "só funciona dentro do seu canal particular" | Comando usado fora do canal particular | Usar o botão do painel e rodar `/foto` no canal `privado-...`. |
 | `/foto` responde "link público indisponível" | URL pública ainda subindo | Aguarde 1–2 min e repita. |
 | Arquivo `*.corrupt-*` no volume | Arquivo de dados danificado | Os dados foram restaurados do `.bak` (veja o log). Guarde o arquivo para análise e apague depois. |
