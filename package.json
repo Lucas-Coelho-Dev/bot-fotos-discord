@@ -7,7 +7,9 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "test": "tsx test-server.ts"
+    "test": "tsx --test tests/*.test.ts && tsx test-server.ts",
+    "test:smoke": "tsx test-server.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",

@@ -56,12 +56,12 @@
 
           <div class="input-group">
             <label for="clientName">Seu Nome</label>
-            <input type="text" id="clientName" name="clientName" placeholder="Ex: Lucas" required autocomplete="name">
+            <input type="text" id="clientName" name="clientName" placeholder="Ex: Lucas" required autocomplete="name" maxlength="80">
           </div>
 
           <div class="input-group">
             <label for="workplace">Onde você trabalha / Unidade</label>
-            <input type="text" id="workplace" name="workplace" placeholder="Ex: Loja Vasco Barra Shopping" required>
+            <input type="text" id="workplace" name="workplace" placeholder="Ex: Loja Vasco Barra Shopping" required maxlength="80">
           </div>
         </div>
 
@@ -108,7 +108,7 @@
         </div>
 
         <!-- Mensagens de Alerta -->
-        <div id="errorAlert" class="alert error hidden"></div>
+        <div id="errorAlert" class="alert error hidden" role="alert" aria-live="assertive"></div>
 
         <!-- Botão de Envio -->
         <button type="submit" id="submitBtn" class="btn-submit" disabled>

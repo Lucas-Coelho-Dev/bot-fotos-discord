@@ -1,3 +1,5 @@
+// Ambiente isolado: não grava no data/ real do projeto.
+import './tests/setup.js';
 import { createServer } from './src/server.js';
 import { sessionStore } from './src/services/sessionStore.js';
 import { generateQrCodeBuffer } from './src/services/qrCodeService.js';

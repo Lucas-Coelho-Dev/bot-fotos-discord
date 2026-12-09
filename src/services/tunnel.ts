@@ -18,6 +18,14 @@ const TUNNEL_PROBE_FAILURE_LIMIT = 2;
 const TUNNEL_PROBE_PATH = '/upload/__tunnel_probe__';
 const PUBLIC_URL_WAIT_TIMEOUT_MS = 120_000;
 const PUBLIC_URL_POLL_INTERVAL_MS = 250;
+const FIXED_URL_MONITOR_INTERVAL_MS = 60_000;
+const FIXED_URL_FAILURE_LIMIT = 3;
+
+// Monitoramento da URL fixa (PUBLIC_URL), por exemplo Tailscale Funnel ou
+// túnel nomeado. A URL nunca muda; apenas registramos se está acessível.
+let fixedUrlMonitorTimer: NodeJS.Timeout | null = null;
+let fixedUrlFailures = 0;
+let fixedUrlReachable = true;
 
 function localFallbackUrl(): string {
   return `http://localhost:${config.port}`;
@@ -180,10 +188,44 @@ async function startTunnelAttempt(): Promise<void> {
   }
 }
 
+async function probeFixedUrl(): Promise<void> {
+  if (shuttingDown || !config.publicUrl) return;
+
+  try {
+    const response = await fetch(`${config.publicUrl}${TUNNEL_PROBE_PATH}`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(TUNNEL_PROBE_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+    if (!fixedUrlReachable) {
+      console.log('✅ URL pública voltou a responder normalmente.');
+    }
+    fixedUrlFailures = 0;
+    fixedUrlReachable = true;
+  } catch (err) {
+    fixedUrlFailures += 1;
+    if (fixedUrlFailures === FIXED_URL_FAILURE_LIMIT) {
+      fixedUrlReachable = false;
+      console.warn(
+        `⚠️ A URL pública ${config.publicUrl} não responde há ${FIXED_URL_FAILURE_LIMIT} verificações. ` +
+        'Verifique o Tailscale Funnel / túnel nomeado.',
+        err
+      );
+    }
+  } finally {
+    if (!shuttingDown) {
+      fixedUrlMonitorTimer = setTimeout(() => void probeFixedUrl(), FIXED_URL_MONITOR_INTERVAL_MS);
+    }
+  }
+}
+
 export function initPublicUrl(): void {
   if (config.publicUrl) {
     activeTunnelUrl = config.publicUrl;
-    console.log(`🌐 Usando URL configurada: ${activeTunnelUrl}`);
+    console.log(`🌐 Usando URL fixa configurada: ${activeTunnelUrl}`);
+    // Primeira verificação depois que o servidor e o proxy subirem.
+    fixedUrlMonitorTimer = setTimeout(() => void probeFixedUrl(), FIXED_URL_MONITOR_INTERVAL_MS);
     return;
   }
 
@@ -228,12 +270,18 @@ export async function waitForPublicUrl(
 }
 
 export function isPublicUrlReady(): boolean {
+  if (config.publicUrl) return Boolean(activeTunnelUrl) && fixedUrlReachable;
   return Boolean(activeTunnelUrl);
 }
 
 export async function closeTunnel(): Promise<void> {
   shuttingDown = true;
   stopTunnelMonitor();
+
+  if (fixedUrlMonitorTimer) {
+    clearTimeout(fixedUrlMonitorTimer);
+    fixedUrlMonitorTimer = null;
+  }
 
   if (retryTimer) {
     clearTimeout(retryTimer);

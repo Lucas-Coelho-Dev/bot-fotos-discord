@@ -1,7 +1,7 @@
 services:
   bot-fotos:
     build: .
-    image: bot-fotos:1.0.0
+    image: bot-fotos:local
     container_name: bot-fotos
     restart: unless-stopped
     init: true
@@ -12,17 +12,25 @@ services:
       NO_AUTOUPDATE: "true"
       TZ: America/Sao_Paulo
       PORT: 3000
+      DATA_DIR: /app/data
       UPTIME_KUMA_PUSH_URL: ${UPTIME_KUMA_PUSH_URL:-}
+    # Publicado só no próprio computador (127.0.0.1). O acesso externo é feito
+    # pelo túnel (Quick Tunnel embutido ou Tailscale Funnel abaixo), nunca por
+    # esta porta.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - bot_fotos_data:/app/data
+    # Usa a rota /health, que só responde 200 com o Discord conectado e a URL
+    # pública acessível. "unhealthy" não reinicia o contêiner (de propósito):
+    # serve para o Portainer/monitoramento mostrarem o problema.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 150s
+    mem_limit: 384m
     stop_grace_period: 20s
     logging:
       driver: json-file
@@ -30,6 +38,34 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # URL pública fixa e gratuita com Tailscale Funnel (opcional).
+  # Ative com: docker compose --profile funnel up -d --build
+  # e defina PUBLIC_URL=https://<TS_HOSTNAME>.<seu-tailnet>.ts.net no .env.
+  tailscale:
+    image: tailscale/tailscale:v1.106.4
+    container_name: bot-fotos-tailscale
+    hostname: ${TS_HOSTNAME:-bot-fotos}
+    profiles: ["funnel"]
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-bot-fotos}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - bot_fotos_tailscale:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    depends_on:
+      - bot-fotos
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
 volumes:
   bot_fotos_data:
     name: bot_fotos_data
+  bot_fotos_tailscale:
+    name: bot_fotos_tailscale

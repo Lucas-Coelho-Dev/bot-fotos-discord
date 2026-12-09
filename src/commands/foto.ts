@@ -3,6 +3,7 @@ import {
   ChatInputCommandInteraction,
   EmbedBuilder,
   AttachmentBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { sessionStore } from '../services/sessionStore.js';
 import { generateQrCodeBuffer } from '../services/qrCodeService.js';
@@ -20,7 +21,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!channel || !guild) {
     await interaction.reply({
       content: 'Este comando só pode ser executado dentro de um servidor.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

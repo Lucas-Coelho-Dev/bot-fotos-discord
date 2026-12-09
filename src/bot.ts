@@ -5,6 +5,7 @@ import {
   Routes,
   Interaction,
   Events,
+  MessageFlags,
 } from 'discord.js';
 import { config } from './config.js';
 import * as fotoCommand from './commands/foto.js';
@@ -67,6 +68,20 @@ export function setupEventHandlers(): void {
     console.log(`🤖 Bot conectado com sucesso como: ${c.user.tag}`);
   });
 
+  // Sem estes ouvintes, um erro de conexão derrubaria o processo inteiro.
+  discordClient.on(Events.Error, (err) => {
+    console.error('❌ Erro no cliente do Discord:', err);
+  });
+  discordClient.on(Events.Warn, (message) => {
+    console.warn('⚠️ Aviso do Discord:', message);
+  });
+  discordClient.on(Events.ShardDisconnect, (event, shardId) => {
+    console.warn(`⚠️ Conexão com o Discord encerrada (shard ${shardId}, código ${event.code}). Reconectando...`);
+  });
+  discordClient.on(Events.ShardResume, (shardId) => {
+    console.log(`✅ Conexão com o Discord retomada (shard ${shardId}).`);
+  });
+
   discordClient.on(Events.InteractionCreate, async (interaction: Interaction) => {
     try {
       if (interaction.isChatInputCommand()) {
@@ -82,11 +97,12 @@ export function setupEventHandlers(): void {
       }
     } catch (err) {
       console.error('Erro ao processar interação:', err);
-      if (interaction.isRepliable() && !interaction.replied) {
-        await interaction.reply({
-          content: '❌ Ocorreu um erro ao processar esta ação.',
-          ephemeral: true,
-        }).catch(() => null);
+      if (!interaction.isRepliable()) return;
+      const content = '❌ Ocorreu um erro ao processar esta ação. Tente novamente.';
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply({ content }).catch(() => null);
+      } else {
+        await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => null);
       }
     }
   });

@@ -42,7 +42,10 @@ async function main() {
   }
 
   // Graceful shutdown
+  let shuttingDown = false;
   const handleShutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('\n🛑 Encerrando aplicação com segurança...');
     stopUptimeKumaHeartbeat();
     await closeTunnel();
@@ -54,6 +57,18 @@ async function main() {
   process.on('SIGINT', handleShutdown);
   process.on('SIGTERM', handleShutdown);
 }
+
+// Uma promessa rejeitada sem tratamento é registrada, mas não derruba o bot.
+process.on('unhandledRejection', (reason) => {
+  console.error('❌ Promessa rejeitada sem tratamento:', reason);
+});
+
+// Uma exceção não tratada deixa o processo em estado incerto: registramos e
+// encerramos para que o Docker reinicie o contêiner de forma limpa.
+process.on('uncaughtException', (err) => {
+  console.error('❌ Exceção não tratada; reiniciando o processo:', err);
+  process.exit(1);
+});
 
 main().catch((err) => {
   console.error('❌ Erro fatal na inicialização:', err);

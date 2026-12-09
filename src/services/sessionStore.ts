@@ -1,6 +1,7 @@
-import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { config } from '../config.js';
+import { ensureDir, readJsonFile, writeJsonFileAtomic } from './jsonFile.js';
 
 export interface UploadSession {
   token: string;
@@ -11,50 +12,58 @@ export interface UploadSession {
   expiresAt: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const DURATION_24H_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+const TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 
-class SessionStore {
+export class SessionStore {
   private sessions: Map<string, UploadSession> = new Map();
+  private readonly file: string;
+  /** Falso quando a última leitura/gravação de sessions.json falhou. */
+  public healthy = true;
 
-  constructor() {
-    this.ensureDataDir();
+  constructor(dataDir: string = config.dataDir) {
+    ensureDir(dataDir);
+    this.file = path.join(dataDir, 'sessions.json');
     this.loadSessions();
-    // Limpeza periódica de sessões expiradas a cada 1 hora
-    setInterval(() => this.cleanupExpired(), 60 * 60 * 1000).unref();
-  }
-
-  private ensureDataDir(): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
+    // Limpeza periódica de sessões expiradas
+    setInterval(() => this.cleanupExpired(), CLEANUP_INTERVAL_MS).unref();
   }
 
   private loadSessions(): void {
-    if (!fs.existsSync(SESSIONS_FILE)) {
+    const result = readJsonFile<UploadSession[]>(this.file);
+
+    if (result.status === 'missing') return;
+
+    if (result.status === 'failed') {
+      this.healthy = false;
+      console.error(
+        `❌ sessions.json está corrompido e não há backup válido. ` +
+        `O arquivo original foi preservado em ${result.corruptCopy ?? '(não foi possível renomear)'}.`,
+        result.error
+      );
       return;
     }
-    try {
-      const data = fs.readFileSync(SESSIONS_FILE, 'utf-8');
-      const parsed: UploadSession[] = JSON.parse(data);
-      const now = Date.now();
-      for (const session of parsed) {
-        if (session.expiresAt > now) {
-          this.sessions.set(session.token, session);
-        }
+
+    if (result.status === 'recovered') {
+      console.warn('⚠️ sessions.json estava corrompido; sessões restauradas do backup.');
+    }
+
+    const now = Date.now();
+    for (const session of Array.isArray(result.data) ? result.data : []) {
+      if (session && typeof session.token === 'string' && session.expiresAt > now) {
+        this.sessions.set(session.token, session);
       }
-    } catch (err) {
-      console.error('Erro ao ler sessions.json:', err);
     }
   }
 
   private saveSessions(): void {
     try {
-      const arr = Array.from(this.sessions.values());
-      fs.writeFileSync(SESSIONS_FILE, JSON.stringify(arr, null, 2), 'utf-8');
+      writeJsonFileAtomic(this.file, Array.from(this.sessions.values()));
+      this.healthy = true;
     } catch (err) {
-      console.error('Erro ao salvar sessions.json:', err);
+      this.healthy = false;
+      console.error('❌ Erro ao salvar sessions.json:', err);
     }
   }
 
@@ -76,6 +85,8 @@ class SessionStore {
   }
 
   public getSession(token: string): UploadSession | null {
+    if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) return null;
+
     const session = this.sessions.get(token);
     if (!session) return null;
 
@@ -90,6 +101,15 @@ class SessionStore {
 
   public isSessionValid(token: string): boolean {
     return this.getSession(token) !== null;
+  }
+
+  public countActive(): number {
+    const now = Date.now();
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.expiresAt > now) count += 1;
+    }
+    return count;
   }
 
   private cleanupExpired(): void {
