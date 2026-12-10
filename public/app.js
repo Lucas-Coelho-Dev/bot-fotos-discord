@@ -24,8 +24,10 @@ const qrCodeCard = document.getElementById('qrCodeCard');
 const qrCodeImg = document.getElementById('qrCodeImg');
 
 // O QR Code começa oculto no HTML para nunca aparecer brevemente no celular.
-// Ele só é revelado quando a página é aberta em um dispositivo desktop e não
-// veio de um QR Code.
+// No computador (e quando a página não veio de um QR Code) a página mostra só
+// o QR Code, para o envio ser feito pelo celular. No celular mostra só o
+// formulário de envio. O botão "Prefiro enviar por este computador" libera o
+// formulário no computador, para quem tem as fotos salvas no PC.
 const openedFromQrCode = new URLSearchParams(window.location.search).get('source') === 'qr';
 const userAgent = navigator.userAgent || '';
 const isMobileDevice =
@@ -35,8 +37,19 @@ const isMobileDevice =
   (window.matchMedia('(pointer: coarse)').matches && window.matchMedia('(max-width: 900px)').matches);
 const shouldShowQrCode = !openedFromQrCode && !isMobileDevice;
 
+const useComputerBtn = document.getElementById('useComputerBtn');
+
 if (qrCodeCard && shouldShowQrCode) {
   qrCodeCard.classList.remove('hidden');
+  uploadForm.classList.add('hidden');
+}
+
+if (useComputerBtn) {
+  useComputerBtn.addEventListener('click', () => {
+    qrCodeCard.classList.add('hidden');
+    uploadForm.classList.remove('hidden');
+    clientNameInput.focus();
+  });
 }
 
 // Estado das fotos selecionadas. Os limites reais vêm do servidor em
