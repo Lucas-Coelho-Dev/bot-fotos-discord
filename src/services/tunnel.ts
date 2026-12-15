@@ -1,5 +1,6 @@
 import { startTunnel, Tunnel } from 'untun';
 import { config } from '../config.js';
+import { evaluateProbe, probeUrl, ProbeCounters, ProbeResult } from './urlProbe.js';
 
 let activeTunnelUrl: string = '';
 let tunnelInstance: Tunnel | null = null;
@@ -8,23 +9,25 @@ let monitorTimer: NodeJS.Timeout | null = null;
 let starting = false;
 let shuttingDown = false;
 let attempt = 0;
-let consecutiveProbeFailures = 0;
+let probeCounters: ProbeCounters = { hardFailures: 0, dnsFailures: 0 };
 
 const TUNNEL_START_TIMEOUT_MS = 20_000;
 const TUNNEL_RETRY_INTERVAL_MS = 60_000;
 const TUNNEL_MONITOR_INTERVAL_MS = 30_000;
 const TUNNEL_PROBE_TIMEOUT_MS = 10_000;
 const TUNNEL_PROBE_FAILURE_LIMIT = 2;
+// Falhas só de DNS: ~10 minutos (20 × 30 s) antes de recriar o túnel.
+const TUNNEL_DNS_FAILURE_LIMIT = 20;
 const TUNNEL_PROBE_PATH = '/upload/__tunnel_probe__';
 const PUBLIC_URL_WAIT_TIMEOUT_MS = 120_000;
 const PUBLIC_URL_POLL_INTERVAL_MS = 250;
 const FIXED_URL_MONITOR_INTERVAL_MS = 60_000;
 const FIXED_URL_FAILURE_LIMIT = 3;
+const FIXED_URL_DNS_FAILURE_LIMIT = 10;
 
 // Monitoramento da URL fixa (PUBLIC_URL), por exemplo Tailscale Funnel ou
 // túnel nomeado. A URL nunca muda; apenas registramos se está acessível.
 let fixedUrlMonitorTimer: NodeJS.Timeout | null = null;
-let fixedUrlFailures = 0;
 let fixedUrlReachable = true;
 
 function localFallbackUrl(): string {
@@ -65,7 +68,13 @@ function stopTunnelMonitor(): void {
     monitorTimer = null;
   }
 
-  consecutiveProbeFailures = 0;
+  probeCounters = { hardFailures: 0, dnsFailures: 0 };
+}
+
+function describeProbeFailure(result: ProbeResult): string {
+  if (result.ok) return '';
+  if (result.kind === 'dns') return `o nome ainda não é encontrado no DNS (${result.detail})`;
+  return result.detail;
 }
 
 function scheduleTunnelMonitor(): void {
@@ -97,43 +106,42 @@ async function probeActiveTunnel(): Promise<void> {
   if (shuttingDown || !activeTunnelUrl || !tunnelInstance) return;
 
   const checkedUrl = activeTunnelUrl;
+  const result = await probeUrl(`${checkedUrl}${TUNNEL_PROBE_PATH}`, TUNNEL_PROBE_TIMEOUT_MS);
 
-  try {
-    const response = await fetch(`${checkedUrl}${TUNNEL_PROBE_PATH}`, {
-      method: 'GET',
-      signal: AbortSignal.timeout(TUNNEL_PROBE_TIMEOUT_MS),
-    });
+  if (activeTunnelUrl !== checkedUrl || shuttingDown) return;
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+  const hadFailures = probeCounters.hardFailures > 0 || probeCounters.dnsFailures > 0;
+  const decision = evaluateProbe(probeCounters, result, {
+    hardFailureLimit: TUNNEL_PROBE_FAILURE_LIMIT,
+    dnsFailureLimit: TUNNEL_DNS_FAILURE_LIMIT,
+  });
+  probeCounters = decision.counters;
+
+  if (result.ok) {
+    if (hadFailures) console.log('✅ Túnel Cloudflare respondendo normalmente.');
+  } else if (result.kind === 'dns') {
+    // Normal logo após criar um túnel novo: o DNS demora para propagar.
+    // Não recria o túnel por isso (geraria outro nome, também não propagado).
+    if (probeCounters.dnsFailures === 1 || probeCounters.dnsFailures % 5 === 0) {
+      console.warn(
+        `⏳ O endereço do túnel ainda não aparece no DNS (${probeCounters.dnsFailures}/${TUNNEL_DNS_FAILURE_LIMIT}). ` +
+        'Isso é comum nos primeiros minutos; o túnel não será recriado por isso.'
+      );
     }
-
-    if (activeTunnelUrl !== checkedUrl) return;
-
-    if (consecutiveProbeFailures > 0) {
-      console.log('✅ Túnel Cloudflare voltou a responder normalmente.');
-    }
-    consecutiveProbeFailures = 0;
-  } catch (err) {
-    if (activeTunnelUrl !== checkedUrl || shuttingDown) return;
-
-    consecutiveProbeFailures += 1;
+  } else {
     console.warn(
-      `⚠️ Túnel Cloudflare não respondeu ` +
-      `(${consecutiveProbeFailures}/${TUNNEL_PROBE_FAILURE_LIMIT}):`,
-      err
+      `⚠️ Túnel Cloudflare não respondeu (${probeCounters.hardFailures}/${TUNNEL_PROBE_FAILURE_LIMIT}): ` +
+      describeProbeFailure(result)
     );
-
-    if (consecutiveProbeFailures >= TUNNEL_PROBE_FAILURE_LIMIT) {
-      console.warn('♻️ Túnel Cloudflare inválido; iniciando autorrecuperação.');
-      await recycleTunnel();
-      return;
-    }
   }
 
-  if (activeTunnelUrl === checkedUrl) {
-    scheduleTunnelMonitor();
+  if (decision.recycle) {
+    console.warn('♻️ Túnel Cloudflare inválido; iniciando autorrecuperação.');
+    await recycleTunnel();
+    return;
   }
+
+  scheduleTunnelMonitor();
 }
 
 async function startTunnelAttempt(): Promise<void> {
@@ -166,7 +174,7 @@ async function startTunnelAttempt(): Promise<void> {
     }
 
     activeTunnelUrl = url.replace(/\/$/, '');
-    consecutiveProbeFailures = 0;
+    probeCounters = { hardFailures: 0, dnsFailures: 0 };
     console.log('\n======================================================');
     console.log('✨ TÚNEL CLOUDFLARE ATIVO (HTTPS GRÁTIS):');
     console.log(`👉 ${activeTunnelUrl}`);
@@ -188,29 +196,27 @@ async function startTunnelAttempt(): Promise<void> {
   }
 }
 
+let fixedUrlCounters: ProbeCounters = { hardFailures: 0, dnsFailures: 0 };
+
 async function probeFixedUrl(): Promise<void> {
   if (shuttingDown || !config.publicUrl) return;
 
   try {
-    const response = await fetch(`${config.publicUrl}${TUNNEL_PROBE_PATH}`, {
-      method: 'GET',
-      signal: AbortSignal.timeout(TUNNEL_PROBE_TIMEOUT_MS),
+    const result = await probeUrl(`${config.publicUrl}${TUNNEL_PROBE_PATH}`, TUNNEL_PROBE_TIMEOUT_MS);
+    const decision = evaluateProbe(fixedUrlCounters, result, {
+      hardFailureLimit: FIXED_URL_FAILURE_LIMIT,
+      dnsFailureLimit: FIXED_URL_DNS_FAILURE_LIMIT,
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    fixedUrlCounters = decision.counters;
 
-    if (!fixedUrlReachable) {
-      console.log('✅ URL pública voltou a responder normalmente.');
-    }
-    fixedUrlFailures = 0;
-    fixedUrlReachable = true;
-  } catch (err) {
-    fixedUrlFailures += 1;
-    if (fixedUrlFailures === FIXED_URL_FAILURE_LIMIT) {
+    if (result.ok) {
+      if (!fixedUrlReachable) console.log('✅ URL pública voltou a responder normalmente.');
+      fixedUrlReachable = true;
+    } else if (decision.recycle && fixedUrlReachable) {
       fixedUrlReachable = false;
       console.warn(
-        `⚠️ A URL pública ${config.publicUrl} não responde há ${FIXED_URL_FAILURE_LIMIT} verificações. ` +
-        'Verifique o Tailscale Funnel / túnel nomeado.',
-        err
+        `⚠️ A URL pública ${config.publicUrl} não responde: ${describeProbeFailure(result)}. ` +
+        'Verifique o Tailscale Funnel / túnel nomeado.'
       );
     }
   } finally {
