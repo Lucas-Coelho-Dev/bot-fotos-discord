@@ -58,4 +58,5 @@ docker compose start bot-fotos
 | Colaborador ganhou canal duplicado | `channels.json` perdido | Veja se há `channels.json.corrupt-*` ou `.bak` no volume e o log de inicialização. |
 | `/foto` responde "só funciona dentro do seu canal particular" | Comando usado fora do canal particular | Usar o botão do painel e rodar `/foto` no canal `privado-...`. |
 | `/foto` responde "link público indisponível" | URL pública ainda subindo | Aguarde 1–2 min e repita. |
+| Log "O endereço do túnel ainda não aparece no DNS" | Endereço trycloudflare novo ainda propagando (comum nos primeiros minutos, principalmente no Windows) | Nada: o bot espera até ~10 min antes de recriar o túnel. A verificação usa DNS públicos (1.1.1.1/8.8.8.8) antes do DNS do computador. |
 | Arquivo `*.corrupt-*` no volume | Arquivo de dados danificado | Os dados foram restaurados do `.bak` (veja o log). Guarde o arquivo para análise e apague depois. |
